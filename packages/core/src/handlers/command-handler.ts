@@ -630,7 +630,9 @@ async function handleWorkflowCommand(
 
     case 'cancel': {
       try {
-        const activeWorkflow = await workflowDb.getActiveWorkflowRun(conversation.id);
+        const activeWorkflow =
+          (await workflowDb.getActiveWorkflowRun(conversation.id)) ??
+          (await workflowDb.getPausedWorkflowRun(conversation.id));
         if (!activeWorkflow) {
           return {
             success: true,
