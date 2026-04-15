@@ -1249,12 +1249,14 @@ describe('CommandHandler', () => {
 
       test('should return message when no active workflow exists', async () => {
         mockGetActiveWorkflowRun.mockResolvedValueOnce(null);
+        mockGetPausedWorkflowRun.mockResolvedValueOnce(null); // also no paused workflow
 
         const result = await handleCommand(conversationWithCodebase, '/workflow cancel');
 
         expect(result.success).toBe(true);
         expect(result.message).toBe('No active workflow to cancel.');
         expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+        expect(mockGetPausedWorkflowRun).toHaveBeenCalledWith(conversationWithCodebase.id);
       });
 
       test('should cancel paused workflow when no running workflow exists', async () => {
@@ -1295,6 +1297,36 @@ describe('CommandHandler', () => {
 
         expect(result.success).toBe(true);
         expect(result.message).toBe('No active workflow to cancel.');
+      });
+
+      test('should return failure when getActiveWorkflowRun throws a DB error', async () => {
+        mockGetActiveWorkflowRun.mockRejectedValueOnce(new Error('DB connection error'));
+
+        const result = await handleCommand(conversationWithCodebase, '/workflow cancel');
+
+        expect(result.success).toBe(false);
+        expect(result.message).toBe('Failed to cancel workflow. Please try again.');
+        expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+      });
+
+      test('should return failure when cancelWorkflowRun throws after finding a workflow', async () => {
+        mockGetActiveWorkflowRun.mockResolvedValueOnce({
+          id: 'wf-123',
+          workflow_name: 'test-workflow',
+          conversation_id: 'conv-123',
+          status: 'running',
+          started_at: new Date(),
+          completed_at: null,
+          user_message: 'test',
+          metadata: {},
+          last_activity_at: new Date(),
+        });
+        mockCancelWorkflowRun.mockRejectedValueOnce(new Error('DB write error'));
+
+        const result = await handleCommand(conversationWithCodebase, '/workflow cancel');
+
+        expect(result.success).toBe(false);
+        expect(result.message).toBe('Failed to cancel workflow. Please try again.');
       });
     });
 
