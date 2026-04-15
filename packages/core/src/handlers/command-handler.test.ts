@@ -36,6 +36,7 @@ const mockListWorkflowRuns = mock(() => Promise.resolve([]));
 const mockGetWorkflowRun = mock(() => Promise.resolve(null));
 const mockResumeWorkflowRun = mock(() => Promise.resolve({ id: 'run-id', status: 'running' }));
 const mockFailWorkflowRun = mock(() => Promise.resolve());
+const mockGetPausedWorkflowRun = mock(() => Promise.resolve(null));
 const mockUpdateWorkflowRun = mock(() => Promise.resolve());
 
 // Workflow events database mocks
@@ -87,6 +88,7 @@ mock.module('../db/workflows', () => ({
   getWorkflowRun: mockGetWorkflowRun,
   resumeWorkflowRun: mockResumeWorkflowRun,
   failWorkflowRun: mockFailWorkflowRun,
+  getPausedWorkflowRun: mockGetPausedWorkflowRun,
   updateWorkflowRun: mockUpdateWorkflowRun,
 }));
 
@@ -227,6 +229,7 @@ function clearAllMocks(): void {
   mockGetWorkflowRun.mockClear();
   mockResumeWorkflowRun.mockClear();
   mockFailWorkflowRun.mockClear();
+  mockGetPausedWorkflowRun.mockClear();
   mockUpdateWorkflowRun.mockClear();
   mockCreateWorkflowEvent.mockClear();
   // Isolation mocks
@@ -1246,6 +1249,41 @@ describe('CommandHandler', () => {
 
       test('should return message when no active workflow exists', async () => {
         mockGetActiveWorkflowRun.mockResolvedValueOnce(null);
+        mockGetPausedWorkflowRun.mockResolvedValueOnce(null); // also no paused workflow
+
+        const result = await handleCommand(conversationWithCodebase, '/workflow cancel');
+
+        expect(result.success).toBe(true);
+        expect(result.message).toBe('No active workflow to cancel.');
+        expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+        expect(mockGetPausedWorkflowRun).toHaveBeenCalledWith(conversationWithCodebase.id);
+      });
+
+      test('should cancel paused workflow when no running workflow exists', async () => {
+        mockGetActiveWorkflowRun.mockResolvedValueOnce(null);
+        mockGetPausedWorkflowRun.mockResolvedValueOnce({
+          id: 'wf-paused-456',
+          workflow_name: 'approval-workflow',
+          conversation_id: 'conv-123',
+          status: 'paused',
+          started_at: new Date(),
+          completed_at: null,
+          user_message: 'deploy to prod',
+          metadata: {},
+          last_activity_at: new Date(),
+        });
+
+        const result = await handleCommand(conversationWithCodebase, '/workflow cancel');
+
+        expect(result.success).toBe(true);
+        expect(result.message).toContain('Cancelled workflow');
+        expect(result.message).toContain('approval-workflow');
+        expect(mockCancelWorkflowRun).toHaveBeenCalledWith('wf-paused-456');
+      });
+
+      test('should return no-active-workflow when neither running nor paused workflow exists', async () => {
+        mockGetActiveWorkflowRun.mockResolvedValueOnce(null);
+        mockGetPausedWorkflowRun.mockResolvedValueOnce(null);
 
         const result = await handleCommand(conversationWithCodebase, '/workflow cancel');
 
@@ -1259,6 +1297,36 @@ describe('CommandHandler', () => {
 
         expect(result.success).toBe(true);
         expect(result.message).toBe('No active workflow to cancel.');
+      });
+
+      test('should return failure when getActiveWorkflowRun throws a DB error', async () => {
+        mockGetActiveWorkflowRun.mockRejectedValueOnce(new Error('DB connection error'));
+
+        const result = await handleCommand(conversationWithCodebase, '/workflow cancel');
+
+        expect(result.success).toBe(false);
+        expect(result.message).toBe('Failed to cancel workflow. Please try again.');
+        expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+      });
+
+      test('should return failure when cancelWorkflowRun throws after finding a workflow', async () => {
+        mockGetActiveWorkflowRun.mockResolvedValueOnce({
+          id: 'wf-123',
+          workflow_name: 'test-workflow',
+          conversation_id: 'conv-123',
+          status: 'running',
+          started_at: new Date(),
+          completed_at: null,
+          user_message: 'test',
+          metadata: {},
+          last_activity_at: new Date(),
+        });
+        mockCancelWorkflowRun.mockRejectedValueOnce(new Error('DB write error'));
+
+        const result = await handleCommand(conversationWithCodebase, '/workflow cancel');
+
+        expect(result.success).toBe(false);
+        expect(result.message).toBe('Failed to cancel workflow. Please try again.');
       });
     });
 

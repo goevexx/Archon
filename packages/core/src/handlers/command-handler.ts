@@ -630,7 +630,12 @@ async function handleWorkflowCommand(
 
     case 'cancel': {
       try {
-        const activeWorkflow = await workflowDb.getActiveWorkflowRun(conversation.id);
+        // getPausedWorkflowRun is non-throwing (returns null on DB error, per its design
+        // for the message-handler routing path). A DB error here silently falls through to
+        // "No active workflow to cancel" — the error is logged at db.workflow_run_get_paused_failed.
+        const activeWorkflow =
+          (await workflowDb.getActiveWorkflowRun(conversation.id)) ??
+          (await workflowDb.getPausedWorkflowRun(conversation.id));
         if (!activeWorkflow) {
           return {
             success: true,
